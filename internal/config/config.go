@@ -100,14 +100,14 @@ type AnalysisConfig struct {
 
 // DatabaseConfig defines database settings (supports postgres and sqlite).
 type DatabaseConfig struct {
-	Type     string `mapstructure:"type"`     // "postgres" or "sqlite"
-	Path     string `mapstructure:"path"`     // SQLite file path (used when type=sqlite)
-	Host     string `mapstructure:"host"`     // PostgreSQL host
-	Port     int    `mapstructure:"port"`     // PostgreSQL port
-	User     string `mapstructure:"user"`     // PostgreSQL user
-	Password string `mapstructure:"-"`        // from env var
-	DBName   string `mapstructure:"dbname"`   // PostgreSQL database name
-	SSLMode  string `mapstructure:"sslmode"`  // PostgreSQL SSL mode
+	Type     string `mapstructure:"type"`    // "postgres" or "sqlite"
+	Path     string `mapstructure:"path"`    // SQLite file path (used when type=sqlite)
+	Host     string `mapstructure:"host"`    // PostgreSQL host
+	Port     int    `mapstructure:"port"`    // PostgreSQL port
+	User     string `mapstructure:"user"`    // PostgreSQL user
+	Password string `mapstructure:"-"`       // from env var
+	DBName   string `mapstructure:"dbname"`  // PostgreSQL database name
+	SSLMode  string `mapstructure:"sslmode"` // PostgreSQL SSL mode
 	Enabled  bool   `mapstructure:"enabled"`
 }
 

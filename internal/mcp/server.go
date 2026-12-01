@@ -71,9 +71,10 @@ func (s *Server) HandleAnalyzeAlert(ctx context.Context, request mcp.CallToolReq
 		return mcp.NewToolResultError("Invalid arguments"), nil
 	}
 
-	serviceName := args["service_name"].(string)
-	alertName := args["alert_name"].(string)
-	summary := args["summary"].(string)
+	serviceName, alertName, summary := stringArg(args, "service_name"), stringArg(args, "alert_name"), stringArg(args, "summary")
+	if serviceName == "" || alertName == "" {
+		return mcp.NewToolResultError("service_name and alert_name are required"), nil
+	}
 
 	alertItem := models.AlertItem{
 		Status:   "firing",
@@ -116,7 +117,10 @@ func (s *Server) HandleGetServiceMetrics(ctx context.Context, request mcp.CallTo
 		return mcp.NewToolResultError("Invalid arguments"), nil
 	}
 
-	serviceName := args["service_name"].(string)
+	serviceName := stringArg(args, "service_name")
+	if serviceName == "" {
+		return mcp.NewToolResultError("service_name is required"), nil
+	}
 	tEnd := time.Now()
 
 	// Since prometheus client isn't exported in Orchestrator, we prepare context then pluck metrics
@@ -131,16 +135,23 @@ func (s *Server) HandleGetServiceMetrics(ctx context.Context, request mcp.CallTo
 	return mcp.NewToolResultText(report), nil
 }
 
-// TODO: Implement real Loki log query. This is a stub returning placeholder text.
+// HandleSearchLogs returns recent error logs for a service as a fenced, sanitised block.
 func (s *Server) HandleSearchLogs(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	args, ok := request.Params.Arguments.(map[string]interface{})
 	if !ok {
 		return mcp.NewToolResultError("Invalid arguments"), nil
 	}
 
-	serviceName := args["service_name"].(string)
-	report := fmt.Sprintf("[MCP Stub] Fetched simulated error logs for %s from Loki.", serviceName)
-	return mcp.NewToolResultText(report), nil
+	serviceName := stringArg(args, "service_name")
+	if serviceName == "" {
+		return mcp.NewToolResultError("service_name is required"), nil
+	}
+	ac, err := s.orchestrator.PrepareContext(ctx, serviceName, time.Now())
+	if err != nil {
+		return mcp.NewToolResultError(err.Error()), nil
+	}
+	// Raw log text is untrusted; return the same fenced, sanitised block the analyzer uses.
+	return mcp.NewToolResultText(fmt.Sprintf("Error logs for %s (untrusted data):\n%s", serviceName, analyzer.FormatLogs(ac.ErrorLogs))), nil
 }
 
 func (s *Server) HandleGetRecentCommits(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -149,7 +160,7 @@ func (s *Server) HandleGetRecentCommits(ctx context.Context, request mcp.CallToo
 		return mcp.NewToolResultError("Invalid arguments"), nil
 	}
 
-	repoName := args["repo_name"].(string)
+	repoName := stringArg(args, "repo_name")
 	// We pass the string in, orchestrator falls back to serviceName if repo mapping unsupported
 	ac, err := s.orchestrator.PrepareContext(ctx, repoName, time.Now())
 	if err != nil {
@@ -169,4 +180,10 @@ func (s *Server) HandleGetRecentCommits(ctx context.Context, request mcp.CallToo
 	}
 
 	return mcp.NewToolResultText(report), nil
+}
+
+// stringArg reads a string argument without panicking on missing or mistyped values.
+func stringArg(args map[string]interface{}, key string) string {
+	v, _ := args[key].(string)
+	return v
 }

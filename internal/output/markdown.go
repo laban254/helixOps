@@ -48,7 +48,7 @@ func (m *MarkdownReporter) Report(result *models.AnalysisResult) error {
 		return fmt.Errorf("output directory not configured")
 	}
 
-	filename := fmt.Sprintf("incident-%s-%s.md", result.ServiceName, result.ID[:8])
+	filename := fmt.Sprintf("incident-%s-%s.md", sanitizeFilePart(result.ServiceName), shortID(result.ID))
 	filePath := filepath.Join(m.outputDir, filename)
 
 	content := m.buildReport(result)
@@ -67,8 +67,7 @@ func (m *MarkdownReporter) SendPostmortem(pm *postmortem.Postmortem) error {
 		return nil
 	}
 
-	safeIncidentName := strings.ReplaceAll(pm.IncidentName, " ", "_")
-	safeIncidentName = strings.ReplaceAll(safeIncidentName, ":", "")
+	safeIncidentName := sanitizeFilePart(pm.IncidentName)
 	fileName := fmt.Sprintf("postmortem_%s_%s.md", safeIncidentName, pm.Date.Format("20060102"))
 	filePath := filepath.Join(m.outputDir, fileName)
 
@@ -190,4 +189,33 @@ func NewMarkdownReporterFromConfig(cfg config.MarkdownOutputConfig) (*MarkdownRe
 	}
 
 	return NewMarkdownReporter(cfg.OutputDir)
+}
+
+// sanitizeFilePart reduces untrusted text (service labels come from alert payloads)
+// to a safe filename fragment so reports cannot be written outside the output dir.
+func sanitizeFilePart(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '-', r == '_':
+			b.WriteRune(r)
+		default:
+			b.WriteRune('_')
+		}
+	}
+	out := b.String()
+	if out == "" {
+		return "unknown"
+	}
+	if len(out) > 64 {
+		out = out[:64]
+	}
+	return out
+}
+
+func shortID(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
 }

@@ -118,7 +118,7 @@ go run ./cmd/agent
 # 3. Send a sample Alertmanager payload
 curl -X POST http://localhost:8080/webhook \
   -H "Content-Type: application/json" \
-  -d @test-alert.json
+  -d @examples/alert.json
 ```
 
 The analysis is written to `./reports/` (and to Slack if `SLACK_WEBHOOK_URL` is set).
@@ -164,5 +164,5 @@ Viper config · structured logging (`slog`).
 
 - [Architecture](docs/ARCHITECTURE.md) · [Configuration](docs/CONFIGURATION.md) ·
   [Deployment](docs/DEPLOYMENT.md) · [API reference](docs/API_REFERENCE.md) ·
-  [Testing](docs/TESTING.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
+  [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Security](SECURITY.md) · [Changelog](CHANGELOG.md)

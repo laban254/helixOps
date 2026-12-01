@@ -4,8 +4,8 @@
 *.dll
 *.so
 *.dylib
-helix-agent
-agent
+/helix-agent
+/agent
 
 # Test binary
 *.test
