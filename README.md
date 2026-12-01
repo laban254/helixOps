@@ -109,14 +109,19 @@ These are the parts worth reading:
 ## Quick start
 
 ```bash
-# 1. Bring up the stack (Prometheus, Loki, Tempo, Ollama, Postgres, …)
+# 1. Create the webhook token (Alertmanager and HelixOps both read this file), then
+#    bring up the stack (Prometheus, Loki, Tempo, Ollama, Postgres, …)
+mkdir -p secrets && openssl rand -hex 32 > secrets/webhook_token
+export POSTGRES_PASSWORD=change-me   # plus OPENAI_API_KEY / SLACK_WEBHOOK_URL if you use them
 docker-compose up -d
 
-# 2. Run the agent (loads config.yaml; defaults to local Ollama)
+# 2. Or run the agent directly (loads config.yaml; defaults to local Ollama)
+export HELIXOPS_WEBHOOK_TOKEN=$(cat secrets/webhook_token)
 go run ./cmd/agent
 
 # 3. Send a sample Alertmanager payload
 curl -X POST http://localhost:8080/webhook \
+  -H "Authorization: Bearer $(cat secrets/webhook_token)" \
   -H "Content-Type: application/json" \
   -d @examples/alert.json
 ```

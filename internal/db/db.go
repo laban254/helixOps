@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	_ "github.com/lib/pq"
@@ -209,7 +210,7 @@ func (db *DB) CreateIncident(incident *Incident) error {
 	}
 	defer stmt.Close()
 
-	_, err = stmt.Exec(incident.ID, incident.ServiceName, incident.AlertName, incident.Severity, incident.StartedAt, incident.RequestID)
+	_, err = stmt.Exec(incident.ID, incident.ServiceName, incident.AlertName, incident.Severity, db.timeArg(incident.StartedAt), incident.RequestID)
 	if err != nil {
 		return fmt.Errorf("failed to insert incident: %w", err)
 	}
@@ -220,7 +221,7 @@ func (db *DB) ResolveIncident(id, rootCause, aiSummary string) error {
 	query := fmt.Sprintf(`UPDATE incidents
 		SET status = 'resolved', resolved_at = %s, root_cause = %s, ai_summary = %s
 		WHERE id = %s`,
-		db.now(), db.p(1), db.p(2), db.p(3))
+		db.p(1), db.p(2), db.p(3), db.p(4))
 
 	stmt, err := db.Prepare(query)
 	if err != nil {
@@ -228,11 +229,93 @@ func (db *DB) ResolveIncident(id, rootCause, aiSummary string) error {
 	}
 	defer stmt.Close()
 
-	_, err = stmt.Exec(rootCause, aiSummary, id)
+	_, err = stmt.Exec(db.timeArg(time.Now()), rootCause, aiSummary, id)
 	if err != nil {
 		return fmt.Errorf("failed to resolve incident: %w", err)
 	}
 	return nil
+}
+
+// FindOpenIncident returns the id of the most recent open incident for a service and alert,
+// or "" when there is none. A resolved alert uses it to close the incident it opened, instead
+// of resolving a freshly generated id that matches nothing.
+func (db *DB) FindOpenIncident(service, alertName string) (string, error) {
+	query := fmt.Sprintf(`SELECT id FROM incidents
+		WHERE service_name = %s AND alert_name = %s AND status = 'open'
+		ORDER BY started_at DESC LIMIT 1`, db.p(1), db.p(2))
+	var id string
+	err := db.QueryRow(query, service, alertName).Scan(&id)
+	if err == sql.ErrNoRows {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("failed to find open incident: %w", err)
+	}
+	return id, nil
+}
+
+// timeArg renders a time for binding. SQLite columns are TEXT, so store a stable UTC string
+// that parseDBTime can read back; Postgres takes a time.Time natively.
+func (db *DB) timeArg(t time.Time) interface{} {
+	if db.dbType == SQLite {
+		return t.UTC().Format(time.RFC3339Nano)
+	}
+	return t
+}
+
+var dbTimeLayouts = []string{
+	time.RFC3339Nano,
+	"2006-01-02 15:04:05.999999999-07:00",
+	"2006-01-02 15:04:05.999999999 -0700 MST",
+	"2006-01-02 15:04:05.999999999 -0700 -0700",
+	"2006-01-02 15:04:05",
+	"2006-01-02T15:04:05",
+}
+
+// parseDBTime reads a timestamp however the driver hands it back (TEXT in SQLite, time in Postgres).
+func parseDBTime(s string) (time.Time, error) {
+	s = strings.TrimSpace(s)
+	for _, l := range dbTimeLayouts {
+		if t, err := time.Parse(l, s); err == nil {
+			return t, nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("unrecognised timestamp %q", s)
+}
+
+type rowScanner interface {
+	Scan(dest ...interface{}) error
+}
+
+func scanIncident(row rowScanner) (*Incident, error) {
+	var i Incident
+	var started string
+	var resolved, rootCause, summary, reqID sql.NullString
+	var status sql.NullString
+	if err := row.Scan(&i.ID, &i.ServiceName, &i.AlertName, &i.Severity, &started, &resolved, &rootCause, &summary, &status, &reqID); err != nil {
+		return nil, err
+	}
+	t, err := parseDBTime(started)
+	if err != nil {
+		return nil, err
+	}
+	i.StartedAt = t
+	if resolved.Valid && resolved.String != "" {
+		rt, err := parseDBTime(resolved.String)
+		if err != nil {
+			return nil, err
+		}
+		i.ResolvedAt = &rt
+	}
+	if rootCause.Valid {
+		i.RootCause = &rootCause.String
+	}
+	if summary.Valid {
+		i.AISummary = &summary.String
+	}
+	i.Status = status.String
+	i.RequestID = reqID.String
+	return &i, nil
 }
 
 func (db *DB) GetIncident(id string) (*Incident, error) {
@@ -245,26 +328,14 @@ func (db *DB) GetIncident(id string) (*Incident, error) {
 	}
 	defer stmt.Close()
 
-	var i Incident
-	err = stmt.QueryRow(id).Scan(
-		&i.ID,
-		&i.ServiceName,
-		&i.AlertName,
-		&i.Severity,
-		&i.StartedAt,
-		&i.ResolvedAt,
-		&i.RootCause,
-		&i.AISummary,
-		&i.Status,
-		&i.RequestID,
-	)
+	i, err := scanIncident(stmt.QueryRow(id))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to query incident: %w", err)
 	}
-	return &i, nil
+	return i, nil
 }
 
 func (db *DB) ListIncidents(status string) ([]Incident, error) {
@@ -288,12 +359,11 @@ func (db *DB) ListIncidents(status string) ([]Incident, error) {
 
 	var incidents []Incident
 	for rows.Next() {
-		var i Incident
-		err := rows.Scan(&i.ID, &i.ServiceName, &i.AlertName, &i.Severity, &i.StartedAt, &i.ResolvedAt, &i.RootCause, &i.AISummary, &i.Status, &i.RequestID)
+		i, err := scanIncident(rows)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan incident: %w", err)
 		}
-		incidents = append(incidents, i)
+		incidents = append(incidents, *i)
 	}
 	return incidents, nil
 }

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 )
 
@@ -130,11 +131,14 @@ func (c *Client) GetTraceByID(ctx context.Context, traceID string) (*Trace, erro
 	return &trace, nil
 }
 
-// SearchSlowSpans finds spans exceeding a latency threshold using TraceQL
+// SearchSlowSpans finds spans exceeding a latency threshold using TraceQL.
+// Tempo's search API returns one entry per matching trace; when span sets are present each
+// matching span is reported, otherwise the trace's root span stands in for the slow operation.
 func (c *Client) SearchSlowSpans(ctx context.Context, service string, thresholdMs int) ([]Span, error) {
 	query := BuildSlowSpansQuery(service, thresholdMs)
 	params := url.Values{
-		"q": []string{query},
+		"q":     []string{query},
+		"limit": []string{"20"},
 	}
 
 	resp, err := c.doRequest(ctx, "/api/search", params)
@@ -143,10 +147,68 @@ func (c *Client) SearchSlowSpans(ctx context.Context, service string, thresholdM
 		return nil, err
 	}
 
-	// Dummy parsing block: real implementation parses TraceQL span results
-	_ = resp
-	var slowSpans []Span
+	var result struct {
+		Traces []struct {
+			TraceID           string `json:"traceID"`
+			RootServiceName   string `json:"rootServiceName"`
+			RootTraceName     string `json:"rootTraceName"`
+			StartTimeUnixNano string `json:"startTimeUnixNano"`
+			DurationMs        int64  `json:"durationMs"`
+			SpanSets          []struct {
+				Spans []struct {
+					SpanID            string `json:"spanID"`
+					Name              string `json:"name"`
+					StartTimeUnixNano string `json:"startTimeUnixNano"`
+					DurationNanos     string `json:"durationNanos"`
+				} `json:"spans"`
+			} `json:"spanSets"`
+		} `json:"traces"`
+	}
+	if err := json.Unmarshal(resp, &result); err != nil {
+		return nil, fmt.Errorf("failed to parse slow span response: %w", err)
+	}
 
-	// Assume we append successfully matched spans into slowSpans
+	var slowSpans []Span
+	for _, t := range result.Traces {
+		matched := false
+		for _, set := range t.SpanSets {
+			for _, sp := range set.Spans {
+				matched = true
+				slowSpans = append(slowSpans, Span{
+					SpanID:        sp.SpanID,
+					TraceID:       t.TraceID,
+					ServiceName:   service,
+					OperationName: sp.Name,
+					StartTime:     unixNanoString(sp.StartTimeUnixNano),
+					DurationMs:    nanosStringToMs(sp.DurationNanos),
+				})
+			}
+		}
+		if !matched && t.DurationMs >= int64(thresholdMs) {
+			slowSpans = append(slowSpans, Span{
+				TraceID:       t.TraceID,
+				ServiceName:   service,
+				OperationName: t.RootTraceName,
+				StartTime:     unixNanoString(t.StartTimeUnixNano),
+				DurationMs:    t.DurationMs,
+			})
+		}
+	}
 	return slowSpans, nil
+}
+
+func unixNanoString(s string) time.Time {
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return time.Time{}
+	}
+	return time.Unix(0, n).UTC()
+}
+
+func nanosStringToMs(s string) int64 {
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil {
+		return 0
+	}
+	return n / int64(time.Millisecond)
 }

@@ -134,7 +134,7 @@ func (o *Orchestrator) fetchMetrics(ctx context.Context, serviceName string, sta
 	if err != nil {
 		errs = append(errs, fmt.Sprintf("latency: %v", err))
 	} else {
-		metrics.LatencyP99 = latency
+		metrics.LatencyP99 = latency * 1000 // Prometheus histograms are in seconds; the model and Slack report ms
 	}
 
 	errorRate, err := o.promClient.QueryErrorRate(ctx, serviceName, start, end)
@@ -149,6 +149,17 @@ func (o *Orchestrator) fetchMetrics(ctx context.Context, serviceName string, sta
 		errs = append(errs, fmt.Sprintf("rps: %v", err))
 	} else {
 		metrics.RPS = rps
+	}
+
+	// Baseline: the same queries over the window immediately before this one, so the report can
+	// say "920ms (baseline 180ms)" rather than printing a baseline that was never set.
+	window := end.Sub(start)
+	baseStart, baseEnd := start.Add(-window), start
+	if v, err := o.promClient.QueryLatencyP99(ctx, serviceName, baseStart, baseEnd); err == nil {
+		metrics.BaselineLatency = v * 1000
+	}
+	if v, err := o.promClient.QueryErrorRate(ctx, serviceName, baseStart, baseEnd); err == nil {
+		metrics.BaselineErrorRate = v
 	}
 
 	if len(errs) > 0 {

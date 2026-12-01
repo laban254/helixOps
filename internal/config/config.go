@@ -28,6 +28,10 @@ type AppConfig struct {
 	Host     string `mapstructure:"host"`
 	Port     int    `mapstructure:"port"`
 	LogLevel string `mapstructure:"log_level"`
+	// WebhookTokenEnv names the environment variable holding the bearer token required on
+	// /webhook and /postmortems. The token itself is never read from the YAML file.
+	WebhookTokenEnv string `mapstructure:"webhook_token_env"`
+	WebhookToken    string `mapstructure:"-"`
 }
 
 // PrometheusConfig defines connection and timeout settings for the Prometheus TSDB.
@@ -212,6 +216,19 @@ func Load() (*Config, error) {
 			apiKeyEnv = "DEEPSEEK_API_KEY"
 		}
 		cfg.LLM.APIKey = os.Getenv(apiKeyEnv)
+	}
+
+	if cfg.App.WebhookTokenEnv == "" {
+		cfg.App.WebhookTokenEnv = "HELIXOPS_WEBHOOK_TOKEN"
+	}
+	cfg.App.WebhookToken = os.Getenv(cfg.App.WebhookTokenEnv)
+	// Docker/Kubernetes-style secret file: <ENV>_FILE=/run/secrets/x
+	if cfg.App.WebhookToken == "" {
+		if path := os.Getenv(cfg.App.WebhookTokenEnv + "_FILE"); path != "" {
+			if b, err := os.ReadFile(path); err == nil {
+				cfg.App.WebhookToken = strings.TrimSpace(string(b))
+			}
+		}
 	}
 
 	if cfg.Output.Slack.WebhookURLEnv != "" {
