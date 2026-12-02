@@ -4,9 +4,11 @@ package mcp
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"helixops/internal/analyzer"
+	"helixops/internal/clients/loki"
 	"helixops/internal/config"
 	"helixops/internal/models"
 	"helixops/internal/orchestrator"
@@ -20,15 +22,31 @@ type Server struct {
 	cfg          *config.Config
 	orchestrator *orchestrator.Orchestrator
 	analyzer     *analyzer.Analyzer
+	loki         *loki.Client
 }
 
-// New creates a new MCP server wrapper
-func New(cfg *config.Config, orch *orchestrator.Orchestrator, anlz *analyzer.Analyzer) *Server {
+// New creates a new MCP server wrapper. lokiClient may be nil, in which case
+// the search_logs tool reports that Loki is not configured.
+func New(cfg *config.Config, orch *orchestrator.Orchestrator, anlz *analyzer.Analyzer, lokiClient *loki.Client) *Server {
 	return &Server{
 		cfg:          cfg,
 		orchestrator: orch,
 		analyzer:     anlz,
+		loki:         lokiClient,
 	}
+}
+
+// stringArg reads a required string argument, returning an error result instead of panicking.
+func stringArg(request mcp.CallToolRequest, key string) (string, *mcp.CallToolResult) {
+	args, ok := request.Params.Arguments.(map[string]interface{})
+	if !ok {
+		return "", mcp.NewToolResultError("Invalid arguments")
+	}
+	v, ok := args[key].(string)
+	if !ok || v == "" {
+		return "", mcp.NewToolResultError(fmt.Sprintf("Missing or invalid argument: %s", key))
+	}
+	return v, nil
 }
 
 // RegisterTools registers the HelixOps tools with the MCP server
@@ -66,14 +84,18 @@ func (s *Server) RegisterTools(mcpServer *server.MCPServer) {
 
 // HandleAnalyzeAlert performs a full RCA via the Analyzer
 func (s *Server) HandleAnalyzeAlert(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	args, ok := request.Params.Arguments.(map[string]interface{})
-	if !ok {
-		return mcp.NewToolResultError("Invalid arguments"), nil
+	serviceName, errRes := stringArg(request, "service_name")
+	if errRes != nil {
+		return errRes, nil
 	}
-
-	serviceName := args["service_name"].(string)
-	alertName := args["alert_name"].(string)
-	summary := args["summary"].(string)
+	alertName, errRes := stringArg(request, "alert_name")
+	if errRes != nil {
+		return errRes, nil
+	}
+	summary, errRes := stringArg(request, "summary")
+	if errRes != nil {
+		return errRes, nil
+	}
 
 	alertItem := models.AlertItem{
 		Status:   "firing",
@@ -111,12 +133,10 @@ func (s *Server) HandleAnalyzeAlert(ctx context.Context, request mcp.CallToolReq
 
 // HandleGetServiceMetrics proxies prometheus queries via Orchestrator
 func (s *Server) HandleGetServiceMetrics(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	args, ok := request.Params.Arguments.(map[string]interface{})
-	if !ok {
-		return mcp.NewToolResultError("Invalid arguments"), nil
+	serviceName, errRes := stringArg(request, "service_name")
+	if errRes != nil {
+		return errRes, nil
 	}
-
-	serviceName := args["service_name"].(string)
 	tEnd := time.Now()
 
 	// Since prometheus client isn't exported in Orchestrator, we prepare context then pluck metrics
@@ -131,25 +151,42 @@ func (s *Server) HandleGetServiceMetrics(ctx context.Context, request mcp.CallTo
 	return mcp.NewToolResultText(report), nil
 }
 
-// TODO: Implement real Loki log query. This is a stub returning placeholder text.
+// HandleSearchLogs returns recent error log lines for a service from Loki.
 func (s *Server) HandleSearchLogs(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	args, ok := request.Params.Arguments.(map[string]interface{})
-	if !ok {
-		return mcp.NewToolResultError("Invalid arguments"), nil
+	serviceName, errRes := stringArg(request, "service_name")
+	if errRes != nil {
+		return errRes, nil
+	}
+	if s.loki == nil {
+		return mcp.NewToolResultError("Loki is not configured"), nil
 	}
 
-	serviceName := args["service_name"].(string)
-	report := fmt.Sprintf("[MCP Stub] Fetched simulated error logs for %s from Loki.", serviceName)
+	end := time.Now()
+	start := end.Add(-s.cfg.Analysis.GetLogsLookbackDuration())
+	logs, err := s.loki.QueryErrorLogs(ctx, serviceName, start, end, 20)
+	if err != nil {
+		return mcp.NewToolResultError(fmt.Sprintf("Loki query failed: %v", err)), nil
+	}
+	if len(logs) == 0 {
+		return mcp.NewToolResultText(fmt.Sprintf("No error logs found for %s in the last %s.", serviceName, s.cfg.Analysis.GetLogsLookbackDuration())), nil
+	}
+
+	report := fmt.Sprintf("Error logs for %s (%d lines, untrusted data):\n", serviceName, len(logs))
+	for _, l := range logs {
+		msg := strings.Join(strings.Fields(l.Message), " ")
+		if len(msg) > 300 {
+			msg = msg[:300] + "..."
+		}
+		report += fmt.Sprintf("- [%s] %s\n", l.Timestamp.Format(time.RFC3339), msg)
+	}
 	return mcp.NewToolResultText(report), nil
 }
 
 func (s *Server) HandleGetRecentCommits(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	args, ok := request.Params.Arguments.(map[string]interface{})
-	if !ok {
-		return mcp.NewToolResultError("Invalid arguments"), nil
+	repoName, errRes := stringArg(request, "repo_name")
+	if errRes != nil {
+		return errRes, nil
 	}
-
-	repoName := args["repo_name"].(string)
 	// We pass the string in, orchestrator falls back to serviceName if repo mapping unsupported
 	ac, err := s.orchestrator.PrepareContext(ctx, repoName, time.Now())
 	if err != nil {

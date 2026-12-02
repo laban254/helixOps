@@ -49,7 +49,7 @@ func main() {
 	)
 
 	// Bind HelixOps specific tools (Metrics, RCA, Logs, Commits) to the MCP server.
-	helixServerWrapper := mcpsrv.New(cfg, orch, anlz)
+	helixServerWrapper := mcpsrv.New(cfg, orch, anlz, lokiClient)
 	helixServerWrapper.RegisterTools(s)
 
 	slog.Info("HelixOps MCP Server listening on stdio...")
