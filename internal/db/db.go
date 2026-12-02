@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	_ "github.com/lib/pq"
@@ -235,36 +236,98 @@ func (db *DB) ResolveIncident(id, rootCause, aiSummary string) error {
 	return nil
 }
 
-func (db *DB) GetIncident(id string) (*Incident, error) {
-	query := fmt.Sprintf(`SELECT id, service_name, alert_name, severity, started_at, resolved_at, root_cause, ai_summary, status, request_id
-		FROM incidents WHERE id = %s`, db.p(1))
+const incidentColumns = `id, service_name, alert_name, severity, started_at, resolved_at, root_cause, ai_summary, status, request_id`
 
-	stmt, err := db.Prepare(query)
-	if err != nil {
-		return nil, fmt.Errorf("failed to prepare statement: %w", err)
-	}
-	defer stmt.Close()
+type rowScanner interface {
+	Scan(dest ...any) error
+}
 
-	var i Incident
-	err = stmt.QueryRow(id).Scan(
-		&i.ID,
-		&i.ServiceName,
-		&i.AlertName,
-		&i.Severity,
-		&i.StartedAt,
-		&i.ResolvedAt,
-		&i.RootCause,
-		&i.AISummary,
-		&i.Status,
-		&i.RequestID,
+// scanIncident reads one incident row. Timestamps are scanned as `any` because
+// PostgreSQL returns time.Time while SQLite (TEXT columns) returns strings.
+func scanIncident(s rowScanner) (*Incident, error) {
+	var (
+		i                 Incident
+		started, resolved any
+		root, summary     sql.NullString
+		reqID             sql.NullString
 	)
+	if err := s.Scan(&i.ID, &i.ServiceName, &i.AlertName, &i.Severity, &started, &resolved, &root, &summary, &i.Status, &reqID); err != nil {
+		return nil, err
+	}
+	i.StartedAt = toTime(started)
+	if resolved != nil {
+		if t := toTime(resolved); !t.IsZero() {
+			i.ResolvedAt = &t
+		}
+	}
+	if root.Valid {
+		i.RootCause = &root.String
+	}
+	if summary.Valid {
+		i.AISummary = &summary.String
+	}
+	i.RequestID = reqID.String
+	return &i, nil
+}
+
+// toTime converts a database timestamp value to time.Time (zero if unparseable).
+func toTime(v any) time.Time {
+	switch t := v.(type) {
+	case time.Time:
+		return t
+	case []byte:
+		return parseTimeString(string(t))
+	case string:
+		return parseTimeString(t)
+	}
+	return time.Time{}
+}
+
+func parseTimeString(s string) time.Time {
+	s = strings.TrimSpace(s)
+	if i := strings.Index(s, " m=+"); i >= 0 { // strip Go's monotonic clock suffix
+		s = s[:i]
+	}
+	for _, layout := range []string{
+		time.RFC3339Nano,
+		"2006-01-02 15:04:05.999999999 -0700 MST",
+		"2006-01-02 15:04:05.999999999-07:00",
+		"2006-01-02 15:04:05",
+	} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return t
+		}
+	}
+	return time.Time{}
+}
+
+func (db *DB) GetIncident(id string) (*Incident, error) {
+	query := fmt.Sprintf(`SELECT %s FROM incidents WHERE id = %s`, incidentColumns, db.p(1))
+
+	i, err := scanIncident(db.QueryRow(query, id))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, fmt.Errorf("failed to query incident: %w", err)
 	}
-	return &i, nil
+	return i, nil
+}
+
+// FindOpenIncident returns the most recent open incident for a service and alert, or nil.
+func (db *DB) FindOpenIncident(serviceName, alertName string) (*Incident, error) {
+	query := fmt.Sprintf(`SELECT %s FROM incidents
+		WHERE service_name = %s AND alert_name = %s AND status = 'open'
+		ORDER BY started_at DESC LIMIT 1`, incidentColumns, db.p(1), db.p(2))
+
+	i, err := scanIncident(db.QueryRow(query, serviceName, alertName))
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("failed to query open incident: %w", err)
+	}
+	return i, nil
 }
 
 func (db *DB) ListIncidents(status string) ([]Incident, error) {
@@ -272,12 +335,10 @@ func (db *DB) ListIncidents(status string) ([]Incident, error) {
 	var args []interface{}
 
 	if status != "" {
-		query = fmt.Sprintf(`SELECT id, service_name, alert_name, severity, started_at, resolved_at, root_cause, ai_summary, status, request_id
-			FROM incidents WHERE status = %s ORDER BY started_at DESC LIMIT 100`, db.p(1))
+		query = fmt.Sprintf(`SELECT %s FROM incidents WHERE status = %s ORDER BY started_at DESC LIMIT 100`, incidentColumns, db.p(1))
 		args = []interface{}{status}
 	} else {
-		query = `SELECT id, service_name, alert_name, severity, started_at, resolved_at, root_cause, ai_summary, status, request_id
-			FROM incidents ORDER BY started_at DESC LIMIT 100`
+		query = fmt.Sprintf(`SELECT %s FROM incidents ORDER BY started_at DESC LIMIT 100`, incidentColumns)
 	}
 
 	rows, err := db.Query(query, args...)
@@ -288,14 +349,13 @@ func (db *DB) ListIncidents(status string) ([]Incident, error) {
 
 	var incidents []Incident
 	for rows.Next() {
-		var i Incident
-		err := rows.Scan(&i.ID, &i.ServiceName, &i.AlertName, &i.Severity, &i.StartedAt, &i.ResolvedAt, &i.RootCause, &i.AISummary, &i.Status, &i.RequestID)
+		i, err := scanIncident(rows)
 		if err != nil {
 			return nil, fmt.Errorf("failed to scan incident: %w", err)
 		}
-		incidents = append(incidents, i)
+		incidents = append(incidents, *i)
 	}
-	return incidents, nil
+	return incidents, rows.Err()
 }
 
 func (db *DB) CreateAnalysisResult(incidentID, analysisType, resultData string) error {

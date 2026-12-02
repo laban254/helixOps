@@ -173,12 +173,32 @@ func (h *Handler) processAlerts(reqCtx context.Context, payload models.AlertMana
 
 			slog.Info("postmortem.generated", "postmortem_id", pm.ID, "service", serviceName)
 
-			// Resolve incident in database if available
+			// Resolve the incident that the firing alert opened (matched by service and
+			// alert name); if none was recorded, record it now so the postmortem is kept.
 			if h.database != nil {
-				if err := h.database.ResolveIncident(pm.ID, pm.RootCause, pm.Markdown); err != nil {
+				incidentID := ""
+				if open, err := h.database.FindOpenIncident(serviceName, alert.Labels["alertname"]); err != nil {
+					slog.Error("db.find_open_incident_failed", "error", err, "request_id", reqID)
+				} else if open != nil {
+					incidentID = open.ID
+				}
+				if incidentID == "" {
+					incidentID = pm.ID
+					if err := h.database.CreateIncident(&db.Incident{
+						ID:          incidentID,
+						ServiceName: serviceName,
+						AlertName:   alert.Labels["alertname"],
+						Severity:    alert.Labels["severity"],
+						StartedAt:   alert.StartsAt,
+						RequestID:   reqID,
+					}); err != nil {
+						slog.Error("db.create_incident_failed", "error", err, "request_id", reqID)
+					}
+				}
+				if err := h.database.ResolveIncident(incidentID, pm.RootCause, pm.Markdown); err != nil {
 					slog.Error("db.resolve_incident_failed", "error", err, "request_id", reqID)
 				} else {
-					slog.Info("db.resolved_incident", "incident_id", pm.ID, "request_id", reqID)
+					slog.Info("db.resolved_incident", "incident_id", incidentID, "request_id", reqID)
 				}
 			}
 
@@ -261,20 +281,6 @@ func (h *Handler) processAlerts(reqCtx context.Context, payload models.AlertMana
 
 		// Persist analysis result (including any data gaps) into DB.analysis_results
 		if h.database != nil {
-			// Ensure incident exists
-			incident := &db.Incident{
-				ID:          result.ID,
-				ServiceName: serviceName,
-				AlertName:   alert.Labels["alertname"],
-				Severity:    alert.Labels["severity"],
-				StartedAt:   alert.StartsAt,
-			}
-			if err := h.database.CreateIncident(incident); err != nil {
-				slog.Error("db.create_incident_failed", "error", err, "request_id", reqID)
-			} else {
-				slog.Info("db.created_incident", "incident_id", result.ID, "request_id", reqID)
-			}
-
 			// Build payload including errors
 			payload := struct {
 				Result *models.AnalysisResult `json:"result"`
