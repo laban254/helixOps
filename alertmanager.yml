@@ -15,3 +15,7 @@ receivers:
     webhook_configs:
       - url: 'http://helixops:8080/webhook'
         send_resolved: true
+        # If HELIX_WEBHOOK_TOKEN is set on the agent, send it as a bearer token, e.g.:
+        # http_config:
+        #   authorization:
+        #     credentials: '<same token>'

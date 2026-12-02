@@ -17,7 +17,15 @@ services:
       ollama:
         condition: service_started
     environment:
-      GITHUB_TOKEN: ${GITHUB_TOKEN}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      # LLM keys: set the one matching llm.provider in config.yaml (not needed for ollama)
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
+      HELIX_DB_PASSWORD: ${POSTGRES_PASSWORD:-}
+      # When set, POST /webhook requires "Authorization: Bearer <token>"
+      HELIX_WEBHOOK_TOKEN: ${HELIX_WEBHOOK_TOKEN:-}
       PROMETHEUS_URL: http://prometheus:9090
       LOKI_URL: http://loki:3100
       TEMPO_URL: http://tempo:3200
@@ -55,6 +63,7 @@ services:
     restart: unless-stopped
     volumes:
       - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./config/alerts.yml:/etc/prometheus/alerts.yml:ro
       - prometheus_data:/prometheus
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
@@ -137,6 +146,18 @@ services:
       OLLAMA_MODELS: /root/.ollama/models
     volumes:
       - ollama_data:/root/.ollama
+    networks:
+      - backend
+
+  # One-shot: pull the configured model so the first alert does not hit a missing model.
+  ollama-pull:
+    image: ollama/ollama:latest
+    restart: "no"
+    depends_on:
+      - ollama
+    environment:
+      OLLAMA_HOST: ollama:11434
+    entrypoint: ["sh", "-c", "ollama pull ${OLLAMA_MODEL:-qwen2.5:0.5b}"]
     networks:
       - backend
 

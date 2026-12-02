@@ -1,0 +1,19 @@
+# Demo alert rules: fire on the same metrics HelixOps queries
+# (http_request_duration_seconds_bucket, http_requests_total, label "service").
+groups:
+  - name: helixops-demo
+    rules:
+      - alert: HighLatency
+        expr: histogram_quantile(0.99, sum(rate(http_request_duration_seconds_bucket[5m])) by (le, service)) > 0.5
+        for: 2m
+        labels:
+          severity: warning
+        annotations:
+          summary: "p99 latency above 500ms for {{ $labels.service }}"
+      - alert: HighErrorRate
+        expr: sum(rate(http_requests_total{status=~"5.."}[5m])) by (service) / sum(rate(http_requests_total[5m])) by (service) > 0.05
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "5xx error rate above 5% for {{ $labels.service }}"

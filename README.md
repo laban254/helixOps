@@ -16,11 +16,13 @@ Ollama**, so incident data never has to leave your network.
 > against cloud models or fully local via Ollama.
 
 > **Status: prototype.** The webhook → concurrent collection → LLM analysis → Slack/Markdown
-> flow is implemented, but parts are incomplete: error logs are collected but not yet included
-> in the LLM prompt (and Loki timestamp parsing needs fixing), Tempo slow-span search is a stub,
-> baseline metrics are not populated, the MCP `search_logs` tool is a placeholder, postmortems
-> are not yet linked to the stored incident, the webhook has no authentication, and there is no
-> CI. Not for production use. Treat the analysis output as a starting point, not a verdict.
+> → incident storage → postmortem flow is implemented and unit-tested (CI runs build, vet,
+> gofmt and `go test -race`). It has not been run against a production workload. Known
+> gaps: Tempo trace parsing is a stub (slow spans and error spans are not populated), service
+> names are matched to GitHub repos only via `github.service_mapping` / `default_org`, the
+> webhook is open unless `HELIX_WEBHOOK_TOKEN` is set, and there are no end-to-end tests
+> against real Prometheus/Loki/Tempo. Treat the analysis output as a starting point, not a
+> verdict; log lines and commit messages are passed to the model as untrusted data.
 
 ---
 
