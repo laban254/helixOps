@@ -18,7 +18,7 @@ Ollama**, so incident data never has to leave your network.
 > **Status: prototype.** The webhook → concurrent collection → LLM analysis → Slack/Markdown
 > → incident storage → postmortem flow is implemented and unit-tested (CI runs build, vet,
 > gofmt and `go test -race`). It has not been run against a production workload. Known
-> gaps: Tempo trace parsing is a stub (slow spans and error spans are not populated), service
+> gaps: slow-span search via Tempo is implemented but only unit-tested (error spans are not populated), service
 > names are matched to GitHub repos only via `github.service_mapping` / `default_org`, the
 > webhook is open unless `HELIX_WEBHOOK_TOKEN` is set, and there are no end-to-end tests
 > against real Prometheus/Loki/Tempo. Treat the analysis output as a starting point, not a
@@ -118,16 +118,21 @@ These are the parts worth reading:
 ## Quick start
 
 ```bash
-# 1. Bring up the stack (Prometheus, Loki, Tempo, Ollama, Postgres, …)
+# 1. Create the webhook token (Alertmanager and HelixOps both read this file), then
+#    bring up the stack (Prometheus, Loki, Tempo, Ollama, Postgres, …)
+mkdir -p secrets && openssl rand -hex 32 > secrets/webhook_token
+export POSTGRES_PASSWORD=change-me   # plus OPENAI_API_KEY / SLACK_WEBHOOK_URL if you use them
 docker-compose up -d
 
-# 2. Run the agent (loads config.yaml; defaults to local Ollama)
+# 2. Or run the agent directly (loads config.yaml; defaults to local Ollama)
+export HELIXOPS_WEBHOOK_TOKEN=$(cat secrets/webhook_token)
 go run ./cmd/agent
 
 # 3. Send a sample Alertmanager payload
 curl -X POST http://localhost:8080/webhook \
+  -H "Authorization: Bearer $(cat secrets/webhook_token)" \
   -H "Content-Type: application/json" \
-  -d @test-alert.json
+  -d @examples/alert.json
 ```
 
 The analysis is written to `./reports/` (and to Slack if `SLACK_WEBHOOK_URL` is set).
@@ -173,5 +178,5 @@ Viper config · structured logging (`slog`).
 
 - [Architecture](docs/ARCHITECTURE.md) · [Configuration](docs/CONFIGURATION.md) ·
   [Deployment](docs/DEPLOYMENT.md) · [API reference](docs/API_REFERENCE.md) ·
-  [Testing](docs/TESTING.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
+  [Troubleshooting](docs/TROUBLESHOOTING.md)
 - [Security](SECURITY.md) · [Changelog](CHANGELOG.md)

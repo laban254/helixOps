@@ -67,5 +67,5 @@ func TestPromptHandlesNoLogsAndShortSHA(t *testing.T) {
 		RecentCommits: []models.CommitInfo{{SHA: "abc", Message: "m", Author: "a"}}, // shorter than 7 chars
 	}
 	require.NotPanics(t, func() { _ = a.buildContextPrompt(ctx) })
-	require.Contains(t, a.buildContextPrompt(ctx), "ERROR LOGS: none found")
+	require.Contains(t, a.buildContextPrompt(ctx), "no error logs available")
 }

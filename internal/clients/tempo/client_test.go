@@ -56,3 +56,23 @@ func TestGetTraceByID(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotNil(t, trace)
 }
+
+func TestSearchSlowSpansParsesTempoSearchResponse(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"traces":[
+			{"traceID":"t1","rootServiceName":"login","rootTraceName":"GET /login","startTimeUnixNano":"1700000000000000000","durationMs":900},
+			{"traceID":"t2","rootServiceName":"login","rootTraceName":"GET /x","startTimeUnixNano":"1700000001000000000","durationMs":700,
+			 "spanSets":[{"spans":[{"spanID":"s1","name":"db.query","startTimeUnixNano":"1700000001000000000","durationNanos":"650000000"}]}]}]}`))
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL, time.Second, nil)
+	spans, err := c.SearchSlowSpans(context.Background(), "login", 500)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(spans) != 2 || spans[0].DurationMs != 900 || spans[0].OperationName != "GET /login" ||
+		spans[1].SpanID != "s1" || spans[1].DurationMs != 650 || spans[1].OperationName != "db.query" {
+		t.Fatalf("unexpected spans: %+v", spans)
+	}
+}
