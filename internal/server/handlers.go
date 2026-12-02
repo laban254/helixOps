@@ -316,11 +316,16 @@ func filterValidAlerts(alerts []models.AlertItem) []models.AlertItem {
 }
 
 // requireWebhookToken rejects requests without the configured bearer token.
-// When no token is configured the webhook is open (and a warning is logged at startup).
+// With no token configured the webhook fails closed (503) unless the operator explicitly set
+// HELIX_ALLOW_INSECURE_WEBHOOK=true.
 func (h *Handler) requireWebhookToken(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h.cfg == nil || h.cfg.App.WebhookToken == "" {
-			next.ServeHTTP(w, r)
+			if h.cfg != nil && h.cfg.App.AllowInsecureWebhook {
+				next.ServeHTTP(w, r)
+				return
+			}
+			http.Error(w, "Webhook token not configured: set HELIX_WEBHOOK_TOKEN", http.StatusServiceUnavailable)
 			return
 		}
 		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")

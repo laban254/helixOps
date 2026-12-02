@@ -1,4 +1,4 @@
-.PHONY: build run test clean docker-build docker-run deps
+.PHONY: build run test clean docker-build docker-run deps eval eval-report eval-gate
 
 # Build the agent and mcp server
 build:
@@ -72,3 +72,20 @@ help:
 	@echo "  docker-stop    - Stop Docker Compose"
 	@echo "  dev            - Install deps, build, and run"
 	@echo "  help           - Show this help"
+
+# --- RCA benchmark (see docs/evals/rca-benchmark-method.md) ---
+EVAL_PROVIDER ?= ollama
+EVAL_MODEL ?= qwen2.5:1.5b
+EVAL_URL ?= http://localhost:11434
+
+# Replay the stored incident bundles through the real analyzer against a live model.
+eval:
+	go run ./cmd/bench run -provider $(EVAL_PROVIDER) -model $(EVAL_MODEL) -url $(EVAL_URL)
+
+# Rebuild docs/evals/rca-benchmark.md from eval/results/.
+eval-report:
+	go run ./cmd/bench report
+
+# Fail if the newest result for the model misses the thresholds in eval/gate.json.
+eval-gate:
+	scripts/eval-gate.sh $(EVAL_PROVIDER) $(EVAL_MODEL)

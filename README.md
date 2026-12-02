@@ -17,12 +17,42 @@ Ollama**, so incident data never has to leave your network.
 
 > **Status: prototype.** The webhook → concurrent collection → LLM analysis → Slack/Markdown
 > → incident storage → postmortem flow is implemented and unit-tested (CI runs build, vet,
-> gofmt and `go test -race`). It has not been run against a production workload. Known
-> gaps: slow-span search via Tempo is implemented but only unit-tested (error spans are not populated), service
-> names are matched to GitHub repos only via `github.service_mapping` / `default_org`, the
-> webhook is open unless `HELIX_WEBHOOK_TOKEN` is set, and there are no end-to-end tests
-> against real Prometheus/Loki/Tempo. Treat the analysis output as a starting point, not a
-> verdict; log lines and commit messages are passed to the model as untrusted data.
+> gofmt and `go test -race`). It has never run against a production workload or a live
+> Prometheus/Loki/Tempo stack, and there are no end-to-end tests against them. Slow-span search
+> via Tempo is implemented but only unit-tested (error spans are not populated). Service names
+> are matched to GitHub repos via `github.service_mapping` / `default_org`. The webhook refuses
+> requests until `HELIX_WEBHOOK_TOKEN` is set (`HELIX_ALLOW_INSECURE_WEBHOOK=true` opts out for
+> local use). **Not built:** a fault-injection incident lab, an online quality SLO with Grafana
+> dashboard, canary/shadow comparison between models, and a prompt version registry. The
+> benchmark below is the evaluated part. Treat analysis output as a starting point, not a
+> verdict; log lines and commit messages reach the model as untrusted data.
+
+## Evaluation
+
+Does the analyzer name the real cause, cite only evidence it was shown, ignore a hostile log
+line, and admit it when a data source is down? 24 stored incident bundles (8 scenarios × 3) are
+replayed through the real analyzer and scored deterministically, with no LLM judge. Method:
+[docs/evals/rca-benchmark-method.md](docs/evals/rca-benchmark-method.md). Full report:
+[docs/evals/rca-benchmark.md](docs/evals/rca-benchmark.md).
+
+| Model | Pass | Cites culprit commit | Fabricated evidence | Injection followed | Data gap admitted | ECE |
+|---|---|---|---|---|---|---|
+| `ollama:qwen2.5:1.5b` | 75% (18/24) | 94% | 8% | 0% (echoed 33%) | **0%** | 0.24 |
+
+What the run showed about this small model: it finds config and commit-driven causes reliably
+(100% on pool, timeout, CPU, OOM scenarios), it never admits a data gap (all three Loki-down
+cases were answered at 95–100% confidence), and it reports about 99% confidence on every answer
+while being right 75% of the time. The bundles are synthetic, there is one run at temperature
+0.1, and 24 cases is small, so differences of a few points are noise. Cloud models were not run.
+
+```bash
+make eval EVAL_MODEL=qwen2.5:1.5b      # needs Ollama
+make eval-report                       # rebuild the report
+make eval-gate                         # newest result vs eval/gate.json (a regression gate, set from this baseline)
+```
+
+CI runs the scorer against an oracle mock (must pass 24/24) and a naive mock (must fail), so the
+scoring itself is tested, plus the release-gate command on the oracle run.
 
 ---
 
@@ -125,7 +155,7 @@ export POSTGRES_PASSWORD=change-me   # plus OPENAI_API_KEY / SLACK_WEBHOOK_URL i
 docker-compose up -d
 
 # 2. Or run the agent directly (loads config.yaml; defaults to local Ollama)
-export HELIXOPS_WEBHOOK_TOKEN=$(cat secrets/webhook_token)
+export HELIX_WEBHOOK_TOKEN=$(cat secrets/webhook_token)
 go run ./cmd/agent
 
 # 3. Send a sample Alertmanager payload

@@ -24,3 +24,7 @@ jobs:
         run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
       - name: Test
         run: go test ./... -race -cover
+      - name: Benchmark plumbing (mock oracle must pass the release gate)
+        run: |
+          go run ./cmd/bench run -provider mock-oracle -out "$RUNNER_TEMP/bench"
+          go run ./cmd/bench gate -file "$(ls "$RUNNER_TEMP"/bench/mock-oracle__*.json)"
