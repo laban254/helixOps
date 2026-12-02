@@ -28,9 +28,12 @@ type AppConfig struct {
 	Host     string `mapstructure:"host"`
 	Port     int    `mapstructure:"port"`
 	LogLevel string `mapstructure:"log_level"`
-	// WebhookToken, when set (env HELIX_WEBHOOK_TOKEN), is required as a bearer
-	// token on POST /webhook. Empty leaves the webhook unauthenticated.
+	// WebhookToken (env HELIX_WEBHOOK_TOKEN) is the bearer token required on POST /webhook.
+	// With no token the webhook refuses every request unless AllowInsecureWebhook is set.
 	WebhookToken string `mapstructure:"-"`
+	// AllowInsecureWebhook (env HELIX_ALLOW_INSECURE_WEBHOOK=true) is the explicit opt-out that
+	// lets the webhook run without a token, for local experiments only.
+	AllowInsecureWebhook bool `mapstructure:"-"`
 }
 
 // PrometheusConfig defines connection and timeout settings for the Prometheus TSDB.
@@ -202,6 +205,7 @@ func Load() (*Config, error) {
 	}
 
 	cfg.App.WebhookToken = os.Getenv("HELIX_WEBHOOK_TOKEN")
+	cfg.App.AllowInsecureWebhook = os.Getenv("HELIX_ALLOW_INSECURE_WEBHOOK") == "true"
 
 	// Get API keys from environment if token_env is set
 	if cfg.GitHub.TokenEnv != "" {

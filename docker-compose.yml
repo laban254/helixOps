@@ -26,6 +26,7 @@ services:
       HELIX_DB_PASSWORD: ${POSTGRES_PASSWORD:-}
       # When set, POST /webhook requires "Authorization: Bearer <token>"
       HELIX_WEBHOOK_TOKEN: ${HELIX_WEBHOOK_TOKEN:-}
+      HELIX_ALLOW_INSECURE_WEBHOOK: ${HELIX_ALLOW_INSECURE_WEBHOOK:-}
       PROMETHEUS_URL: http://prometheus:9090
       LOKI_URL: http://loki:3100
       TEMPO_URL: http://tempo:3200

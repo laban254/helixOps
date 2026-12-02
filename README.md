@@ -125,7 +125,7 @@ export POSTGRES_PASSWORD=change-me   # plus OPENAI_API_KEY / SLACK_WEBHOOK_URL i
 docker-compose up -d
 
 # 2. Or run the agent directly (loads config.yaml; defaults to local Ollama)
-export HELIXOPS_WEBHOOK_TOKEN=$(cat secrets/webhook_token)
+export HELIX_WEBHOOK_TOKEN=$(cat secrets/webhook_token)
 go run ./cmd/agent
 
 # 3. Send a sample Alertmanager payload

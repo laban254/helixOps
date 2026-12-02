@@ -18,8 +18,9 @@ import (
 func TestHandleWebhook(t *testing.T) {
 	cfg := &config.Config{
 		App: config.AppConfig{
-			Host: "0.0.0.0",
-			Port: 8080,
+			AllowInsecureWebhook: true,
+			Host:                 "0.0.0.0",
+			Port:                 8080,
 		},
 	}
 
@@ -61,8 +62,9 @@ func TestHandleWebhook(t *testing.T) {
 func TestHandleWebhookEmptyAlerts(t *testing.T) {
 	cfg := &config.Config{
 		App: config.AppConfig{
-			Host: "0.0.0.0",
-			Port: 8080,
+			AllowInsecureWebhook: true,
+			Host:                 "0.0.0.0",
+			Port:                 8080,
 		},
 	}
 
@@ -90,8 +92,9 @@ func TestHandleWebhookEmptyAlerts(t *testing.T) {
 func TestHandleWebhookInvalidPayload(t *testing.T) {
 	cfg := &config.Config{
 		App: config.AppConfig{
-			Host: "0.0.0.0",
-			Port: 8080,
+			AllowInsecureWebhook: true,
+			Host:                 "0.0.0.0",
+			Port:                 8080,
 		},
 	}
 
@@ -110,8 +113,9 @@ func TestHandleWebhookInvalidPayload(t *testing.T) {
 func TestHandleWebhookMethodNotAllowed(t *testing.T) {
 	cfg := &config.Config{
 		App: config.AppConfig{
-			Host: "0.0.0.0",
-			Port: 8080,
+			AllowInsecureWebhook: true,
+			Host:                 "0.0.0.0",
+			Port:                 8080,
 		},
 	}
 
@@ -129,8 +133,9 @@ func TestHandleWebhookMethodNotAllowed(t *testing.T) {
 func TestHandleHealth(t *testing.T) {
 	cfg := &config.Config{
 		App: config.AppConfig{
-			Host: "0.0.0.0",
-			Port: 8080,
+			AllowInsecureWebhook: true,
+			Host:                 "0.0.0.0",
+			Port:                 8080,
 		},
 	}
 
@@ -154,8 +159,9 @@ func TestHandleHealth(t *testing.T) {
 func TestHandleReady(t *testing.T) {
 	cfg := &config.Config{
 		App: config.AppConfig{
-			Host: "0.0.0.0",
-			Port: 8080,
+			AllowInsecureWebhook: true,
+			Host:                 "0.0.0.0",
+			Port:                 8080,
 		},
 	}
 
@@ -190,7 +196,7 @@ func TestFilterValidAlertsHandlesManyInvalid(t *testing.T) {
 }
 
 func TestWebhookAllInvalidDoesNotPanic(t *testing.T) {
-	handler := NewHandler(&config.Config{}, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	handler := NewHandler(&config.Config{App: config.AppConfig{AllowInsecureWebhook: true}}, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	router := SetupRouter(handler)
 	body := []byte(`{"alerts":[{"status":"firing"},{"status":"firing"}]}`)
 	req := httptest.NewRequest(http.MethodPost, "/webhook", bytes.NewBuffer(body))
@@ -220,4 +226,23 @@ func TestWebhookTokenRequiredWhenConfigured(t *testing.T) {
 	w = httptest.NewRecorder()
 	router.ServeHTTP(w, req)
 	assert.Equal(t, http.StatusOK, w.Code)
+}
+
+func TestWebhookFailsClosedWithoutTokenUnlessOptedOut(t *testing.T) {
+	payload := []byte(`{"alerts":[{"status":"firing","labels":{"alertname":"A","service":"s"}}]}`)
+	post := func(cfg *config.Config) int {
+		router := SetupRouter(NewHandler(cfg, nil, nil, nil, nil, nil, nil, nil, nil, nil))
+		req := httptest.NewRequest(http.MethodPost, "/webhook", bytes.NewBuffer(payload))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req)
+		return w.Code
+	}
+
+	// default: no token and no opt-out refuses everything
+	assert.Equal(t, http.StatusServiceUnavailable, post(&config.Config{}))
+	// explicit opt-out lets it through
+	assert.Equal(t, http.StatusOK, post(&config.Config{App: config.AppConfig{AllowInsecureWebhook: true}}))
+	// a configured token wins over the opt-out: requests still need the token
+	assert.Equal(t, http.StatusUnauthorized,
+		post(&config.Config{App: config.AppConfig{WebhookToken: "t", AllowInsecureWebhook: true}}))
 }
