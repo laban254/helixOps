@@ -15,6 +15,13 @@ Ollama**, so incident data never has to leave your network.
 > Built around a self-hosted observability stack with a pluggable LLM layer — run it
 > against cloud models or fully local via Ollama.
 
+> **Status: prototype.** The webhook → concurrent collection → LLM analysis → Slack/Markdown
+> flow is implemented, but parts are incomplete: error logs are collected but not yet included
+> in the LLM prompt (and Loki timestamp parsing needs fixing), Tempo slow-span search is a stub,
+> baseline metrics are not populated, the MCP `search_logs` tool is a placeholder, postmortems
+> are not yet linked to the stored incident, the webhook has no authentication, and there is no
+> CI. Not for production use. Treat the analysis output as a starting point, not a verdict.
+
 ---
 
 ## What it looks like
