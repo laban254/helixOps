@@ -174,3 +174,50 @@ func TestHandleReady(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "ready", response["status"])
 }
+
+func TestFilterValidAlertsHandlesManyInvalid(t *testing.T) {
+	valid := models.AlertItem{Labels: map[string]string{"alertname": "A"}}
+	alerts := []models.AlertItem{
+		{},                                    // nil labels
+		{Labels: map[string]string{"x": "y"}}, // no alertname
+		valid,
+		{}, // nil labels again, adjacent invalids used to panic / be skipped
+		{},
+	}
+	got := filterValidAlerts(alerts)
+	require.Len(t, got, 1)
+	assert.Equal(t, "A", got[0].Labels["alertname"])
+}
+
+func TestWebhookAllInvalidDoesNotPanic(t *testing.T) {
+	handler := NewHandler(&config.Config{}, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	router := SetupRouter(handler)
+	body := []byte(`{"alerts":[{"status":"firing"},{"status":"firing"}]}`)
+	req := httptest.NewRequest(http.MethodPost, "/webhook", bytes.NewBuffer(body))
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusBadRequest, w.Code)
+}
+
+func TestWebhookTokenRequiredWhenConfigured(t *testing.T) {
+	cfg := &config.Config{App: config.AppConfig{WebhookToken: "s3cret"}}
+	router := SetupRouter(NewHandler(cfg, nil, nil, nil, nil, nil, nil, nil, nil, nil))
+	payload := []byte(`{"alerts":[{"status":"firing","labels":{"alertname":"A","service":"s"}}]}`)
+
+	req := httptest.NewRequest(http.MethodPost, "/webhook", bytes.NewBuffer(payload))
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+
+	req = httptest.NewRequest(http.MethodPost, "/webhook", bytes.NewBuffer(payload))
+	req.Header.Set("Authorization", "Bearer wrong")
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusUnauthorized, w.Code)
+
+	req = httptest.NewRequest(http.MethodPost, "/webhook", bytes.NewBuffer(payload))
+	req.Header.Set("Authorization", "Bearer s3cret")
+	w = httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	assert.Equal(t, http.StatusOK, w.Code)
+}

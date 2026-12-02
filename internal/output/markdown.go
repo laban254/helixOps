@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -48,7 +49,7 @@ func (m *MarkdownReporter) Report(result *models.AnalysisResult) error {
 		return fmt.Errorf("output directory not configured")
 	}
 
-	filename := fmt.Sprintf("incident-%s-%s.md", result.ServiceName, result.ID[:8])
+	filename := fmt.Sprintf("incident-%s-%s.md", safeFilename(result.ServiceName), safeFilename(shortID(result.ID)))
 	filePath := filepath.Join(m.outputDir, filename)
 
 	content := m.buildReport(result)
@@ -67,9 +68,7 @@ func (m *MarkdownReporter) SendPostmortem(pm *postmortem.Postmortem) error {
 		return nil
 	}
 
-	safeIncidentName := strings.ReplaceAll(pm.IncidentName, " ", "_")
-	safeIncidentName = strings.ReplaceAll(safeIncidentName, ":", "")
-	fileName := fmt.Sprintf("postmortem_%s_%s.md", safeIncidentName, pm.Date.Format("20060102"))
+	fileName := fmt.Sprintf("postmortem_%s_%s.md", safeFilename(pm.IncidentName), pm.Date.Format("20060102"))
 	filePath := filepath.Join(m.outputDir, fileName)
 
 	// Since the postmortem package already generates the fully formatted Markdown:
@@ -79,6 +78,29 @@ func (m *MarkdownReporter) SendPostmortem(pm *postmortem.Postmortem) error {
 
 	slog.Info("postmortem.generated", "path", filePath)
 	return nil
+}
+
+var unsafeFilenameChars = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+
+// safeFilename reduces an arbitrary string (alert labels are attacker-influenced) to a
+// short name that cannot contain path separators or traverse out of the output directory.
+func safeFilename(s string) string {
+	s = unsafeFilenameChars.ReplaceAllString(s, "_")
+	s = strings.Trim(s, "._")
+	if s == "" {
+		return "unknown"
+	}
+	if len(s) > 64 {
+		s = s[:64]
+	}
+	return s
+}
+
+func shortID(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
 }
 
 // buildReport creates the Markdown content

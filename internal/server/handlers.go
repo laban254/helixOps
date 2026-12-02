@@ -2,10 +2,12 @@ package server
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"log/slog"
@@ -55,7 +57,7 @@ func NewHandler(cfg *config.Config, orch *orchestrator.Orchestrator, anlz *analy
 
 // RegisterRoutes maps REST API paths to their corresponding HTTP handler methods on the provided router.
 func (h *Handler) RegisterRoutes(r chi.Router) {
-	r.Post("/webhook", h.HandleWebhook)
+	r.With(h.requireWebhookToken).Post("/webhook", h.HandleWebhook)
 	r.Get("/health", h.HandleHealth)
 	r.Get("/ready", h.HandleReady)
 
@@ -101,19 +103,10 @@ func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate each alert has required fields
-	for i, alert := range alertPayload.Alerts {
-		if alert.Labels == nil {
-			slog.Warn("alert.invalid", "index", i, "reason", "missing labels")
-			alertPayload.Alerts = append(alertPayload.Alerts[:i], alertPayload.Alerts[i+1:]...)
-			continue
-		}
-		if alert.Labels["alertname"] == "" {
-			slog.Warn("alert.invalid", "index", i, "reason", "missing alertname")
-			alertPayload.Alerts = append(alertPayload.Alerts[:i], alertPayload.Alerts[i+1:]...)
-			continue
-		}
-	}
+	// Keep only alerts that have the required fields. Filtering into a new slice
+	// (rather than deleting while ranging) avoids skipped entries and
+	// out-of-range panics when several alerts in one payload are invalid.
+	alertPayload.Alerts = filterValidAlerts(alertPayload.Alerts)
 
 	// Re-check after filtering invalid alerts
 	if len(alertPayload.Alerts) == 0 {
@@ -297,6 +290,40 @@ func (h *Handler) processAlerts(reqCtx context.Context, payload models.AlertMana
 			}
 		}
 	}
+}
+
+// filterValidAlerts returns the alerts that carry labels and an alertname, logging the rest.
+func filterValidAlerts(alerts []models.AlertItem) []models.AlertItem {
+	valid := make([]models.AlertItem, 0, len(alerts))
+	for i, alert := range alerts {
+		if alert.Labels == nil {
+			slog.Warn("alert.invalid", "index", i, "reason", "missing labels")
+			continue
+		}
+		if alert.Labels["alertname"] == "" {
+			slog.Warn("alert.invalid", "index", i, "reason", "missing alertname")
+			continue
+		}
+		valid = append(valid, alert)
+	}
+	return valid
+}
+
+// requireWebhookToken rejects requests without the configured bearer token.
+// When no token is configured the webhook is open (and a warning is logged at startup).
+func (h *Handler) requireWebhookToken(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h.cfg == nil || h.cfg.App.WebhookToken == "" {
+			next.ServeHTTP(w, r)
+			return
+		}
+		got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if subtle.ConstantTimeCompare([]byte(got), []byte(h.cfg.App.WebhookToken)) != 1 {
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // extractServiceName attempts to identify the impacted service by scanning common metric label keys.

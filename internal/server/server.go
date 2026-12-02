@@ -107,6 +107,10 @@ func New(cfg *config.Config) (*Server, error) {
 		slackSender = output.NewSlackSender(cfg.Output.Slack.WebhookURL)
 	}
 
+	if cfg.App.WebhookToken == "" {
+		slog.Warn("webhook.unauthenticated", "hint", "set HELIX_WEBHOOK_TOKEN to require a bearer token on /webhook")
+	}
+
 	// Create handler
 	handler := NewHandler(cfg, orch, anlz, generator, mdReporter, slackSender, database, promClient, lokiClient, llmProvider)
 

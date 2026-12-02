@@ -28,6 +28,9 @@ type AppConfig struct {
 	Host     string `mapstructure:"host"`
 	Port     int    `mapstructure:"port"`
 	LogLevel string `mapstructure:"log_level"`
+	// WebhookToken, when set (env HELIX_WEBHOOK_TOKEN), is required as a bearer
+	// token on POST /webhook. Empty leaves the webhook unauthenticated.
+	WebhookToken string `mapstructure:"-"`
 }
 
 // PrometheusConfig defines connection and timeout settings for the Prometheus TSDB.
@@ -197,6 +200,8 @@ func Load() (*Config, error) {
 	if err := viper.Unmarshal(&cfg); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal config: %w", err)
 	}
+
+	cfg.App.WebhookToken = os.Getenv("HELIX_WEBHOOK_TOKEN")
 
 	// Get API keys from environment if token_env is set
 	if cfg.GitHub.TokenEnv != "" {
