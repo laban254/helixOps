@@ -165,7 +165,7 @@ func (s *Server) HandleGetRecentCommits(ctx context.Context, request mcp.CallToo
 		if i >= 5 {
 			break
 		}
-		report += fmt.Sprintf("- %s: %s (%s)\n", c.SHA[:7], c.Message, c.Author)
+		report += fmt.Sprintf("- %s: %s (%s)\n", c.ShortSHA(), c.Message, c.Author)
 	}
 
 	return mcp.NewToolResultText(report), nil

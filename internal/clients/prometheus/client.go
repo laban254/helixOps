@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -42,10 +44,19 @@ type QueryResult struct {
 	} `json:"data"`
 }
 
-// Query executes an instant query and returns the first value
+// Query executes an instant query at the current time and returns the first value.
 func (c *Client) Query(ctx context.Context, query string) (float64, error) {
+	return c.QueryAt(ctx, query, time.Time{})
+}
+
+// QueryAt executes an instant query evaluated at ts (zero means "now") and returns
+// the first value. NaN/Inf results (e.g. 0/0 error rates) are reported as 0.
+func (c *Client) QueryAt(ctx context.Context, query string, ts time.Time) (float64, error) {
 	params := url.Values{
 		"query": []string{query},
+	}
+	if !ts.IsZero() {
+		params.Set("time", strconv.FormatInt(ts.Unix(), 10))
 	}
 
 	resp, err := c.doRequest(ctx, "/api/v1/query", params)
@@ -76,10 +87,12 @@ func (c *Client) Query(ctx context.Context, query string) (float64, error) {
 		return 0, fmt.Errorf("invalid value type")
 	}
 
-	var f float64
-	_, err = fmt.Sscanf(value, "%f", &f)
+	f, err := strconv.ParseFloat(value, 64)
 	if err != nil {
 		return 0, fmt.Errorf("failed to parse value: %w", err)
+	}
+	if math.IsNaN(f) || math.IsInf(f, 0) {
+		return 0, nil
 	}
 
 	return f, nil
@@ -144,31 +157,67 @@ func (c *Client) doRequest(ctx context.Context, path string, params url.Values) 
 	return body, nil
 }
 
-// QueryLatencyP99 executes a predefined PromQL query returning the p99 latency for a service over the last 5 minutes.
+// escapeLabelValue escapes a value for use inside a single-quoted PromQL label matcher.
+func escapeLabelValue(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `'`, `\'`)
+	s = strings.ReplaceAll(s, "\n", `\n`)
+	return s
+}
+
+// QueryLatencyP99 returns the p99 latency in milliseconds for a service, evaluated at
+// `end` over a 5-minute rate window. start is unused (kept for API stability).
 func (c *Client) QueryLatencyP99(ctx context.Context, serviceName string, start, end time.Time) (float64, error) {
+	return c.latencyP99At(ctx, serviceName, end)
+}
+
+func (c *Client) latencyP99At(ctx context.Context, serviceName string, at time.Time) (float64, error) {
 	query := fmt.Sprintf(
 		"histogram_quantile(0.99, sum(rate(http_request_duration_seconds_bucket{service='%s'}[5m])) by (le))",
-		serviceName,
+		escapeLabelValue(serviceName),
 	)
-	return c.Query(ctx, query)
+	seconds, err := c.QueryAt(ctx, query, at)
+	if err != nil {
+		return 0, err
+	}
+	return seconds * 1000, nil // histogram is in seconds; report milliseconds
 }
 
-// QueryErrorRate returns the error rate for a service
+// QueryErrorRate returns the 5xx error ratio (0-1) for a service, evaluated at `end`.
 func (c *Client) QueryErrorRate(ctx context.Context, serviceName string, start, end time.Time) (float64, error) {
+	return c.errorRateAt(ctx, serviceName, end)
+}
+
+func (c *Client) errorRateAt(ctx context.Context, serviceName string, at time.Time) (float64, error) {
+	svc := escapeLabelValue(serviceName)
 	query := fmt.Sprintf(
 		"sum(rate(http_requests_total{service='%s',status=~'5..'}[5m])) / sum(rate(http_requests_total{service='%s'}[5m]))",
-		serviceName, serviceName,
+		svc, svc,
 	)
-	return c.Query(ctx, query)
+	return c.QueryAt(ctx, query, at)
 }
 
-// QueryRPS returns requests per second for a service
+// QueryRPS returns requests per second for a service, evaluated at `end`.
 func (c *Client) QueryRPS(ctx context.Context, serviceName string, start, end time.Time) (float64, error) {
 	query := fmt.Sprintf(
 		"sum(rate(http_requests_total{service='%s'}[5m]))",
-		serviceName,
+		escapeLabelValue(serviceName),
 	)
-	return c.Query(ctx, query)
+	return c.QueryAt(ctx, query, end)
+}
+
+// QueryBaseline returns latency p99 (ms) and error ratio for a service at an earlier
+// point in time, for comparison with the incident values.
+func (c *Client) QueryBaseline(ctx context.Context, serviceName string, at time.Time) (latencyMs, errorRate float64, err error) {
+	latencyMs, err = c.latencyP99At(ctx, serviceName, at)
+	if err != nil {
+		return 0, 0, err
+	}
+	errorRate, err = c.errorRateAt(ctx, serviceName, at)
+	if err != nil {
+		return 0, 0, err
+	}
+	return latencyMs, errorRate, nil
 }
 
 // Health checks the Prometheus instance by hitting well-known endpoints.

@@ -151,6 +151,16 @@ func (o *Orchestrator) fetchMetrics(ctx context.Context, serviceName string, sta
 		metrics.RPS = rps
 	}
 
+	// Baseline: the same signals at the same time yesterday, so the analysis can
+	// tell "unusual" from "normal for this hour". A missing baseline is not an error.
+	baselineAt := end.Add(-24 * time.Hour)
+	if baseLatency, baseErr, err := o.promClient.QueryBaseline(ctx, serviceName, baselineAt); err != nil {
+		slog.Warn("baseline.unavailable", "service", serviceName, "error", err)
+	} else {
+		metrics.BaselineLatency = baseLatency
+		metrics.BaselineErrorRate = baseErr
+	}
+
 	if len(errs) > 0 {
 		return metrics, errors.New(strings.Join(errs, "; "))
 	}
@@ -225,7 +235,11 @@ func (o *Orchestrator) fetchTraces(ctx context.Context, serviceName string, star
 	}
 	traceCtx.TraceCount = len(traces)
 
-	slowSpans, err := o.tempoClient.SearchSlowSpans(ctx, serviceName, 500)
+	threshold := o.cfg.Tempo.SlowSpanThresholdMs
+	if threshold <= 0 {
+		threshold = 500
+	}
+	slowSpans, err := o.tempoClient.SearchSlowSpans(ctx, serviceName, threshold)
 	if err == nil {
 		traceCtx.SlowSpans = slowSpans
 	}

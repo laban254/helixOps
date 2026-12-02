@@ -179,7 +179,7 @@ func (m *MarkdownReporter) formatCommits(commits []models.CommitInfo) string {
 	result := "| SHA | Author | Message | Time |\n|------|--------|---------|------|\n"
 	for _, c := range commits {
 		timestamp := c.Timestamp.Format(time.RFC3339)
-		result += fmt.Sprintf("| `%s` | %s | %s | %s |\n", c.SHA[:7], c.Author, truncate(c.Message, 50), timestamp)
+		result += fmt.Sprintf("| `%s` | %s | %s | %s |\n", c.ShortSHA(), c.Author, truncate(c.Message, 50), timestamp)
 	}
 	return result
 }

@@ -313,5 +313,3 @@ func (db *DB) CreateAnalysisResult(incidentID, analysisType, resultData string) 
 	}
 	return nil
 }
-
-

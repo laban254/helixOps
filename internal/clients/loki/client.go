@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -86,8 +87,8 @@ func (c *Client) Query(ctx context.Context, query string, start, end time.Time, 
 			if len(value) < 2 {
 				continue
 			}
-			timestamp, err := time.Parse(time.RFC3339Nano, value[0])
-			if err != nil {
+			timestamp, ok := parseTimestamp(value[0])
+			if !ok {
 				continue
 			}
 			entries = append(entries, LogEntry{
@@ -102,9 +103,29 @@ func (c *Client) Query(ctx context.Context, query string, start, end time.Time, 
 	return entries, nil
 }
 
+// parseTimestamp parses a Loki entry timestamp. Loki returns Unix epoch
+// nanoseconds as a string; RFC3339 is accepted too for compatibility.
+func parseTimestamp(s string) (time.Time, bool) {
+	if ns, err := strconv.ParseInt(s, 10, 64); err == nil {
+		return time.Unix(0, ns).UTC(), true
+	}
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t, true
+	}
+	return time.Time{}, false
+}
+
+// escapeLabelValue escapes a value for use inside a double-quoted LogQL string.
+func escapeLabelValue(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `"`, `\"`)
+	s = strings.ReplaceAll(s, "\n", `\n`)
+	return s
+}
+
 // QueryErrorLogs fetches error logs for a service
 func (c *Client) QueryErrorLogs(ctx context.Context, serviceName string, start, end time.Time, limit int) ([]LogEntry, error) {
-	query := fmt.Sprintf(`{service="%s"} |= "error"`, serviceName)
+	query := fmt.Sprintf(`{service="%s"} |= "error"`, escapeLabelValue(serviceName))
 	return c.Query(ctx, query, start, end, limit)
 }
 

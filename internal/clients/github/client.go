@@ -142,8 +142,8 @@ func (c *Client) newRequest(ctx context.Context, method, path string, params url
 // FetchCommitsByRepo fetches commits using repo name format (owner/repo)
 func (c *Client) FetchCommitsByRepo(ctx context.Context, repo string, since time.Time) ([]Commit, error) {
 	parts := splitRepo(repo)
-	if len(parts) != 2 {
-		return nil, fmt.Errorf("invalid repo format: %s (expected owner/repo)", repo)
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return nil, fmt.Errorf("invalid repo %q: expected owner/repo (set github.default_org or github.service_mapping)", repo)
 	}
 	return c.FetchCommits(ctx, parts[0], parts[1], since)
 }

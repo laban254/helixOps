@@ -46,6 +46,14 @@ type CommitInfo struct {
 	PRNumber  int       `json:"pr_number,omitempty"`
 }
 
+// ShortSHA returns the first 7 characters of the commit SHA (or all of it if shorter).
+func (c CommitInfo) ShortSHA() string {
+	if len(c.SHA) > 7 {
+		return c.SHA[:7]
+	}
+	return c.SHA
+}
+
 // AnalysisContext holds all data needed for RCA
 type AnalysisContext struct {
 	ServiceName   string             `json:"service_name"`
