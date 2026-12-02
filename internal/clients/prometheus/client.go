@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -42,10 +43,18 @@ type QueryResult struct {
 	} `json:"data"`
 }
 
-// Query executes an instant query and returns the first value
+// Query executes an instant query at the current time and returns the first value.
 func (c *Client) Query(ctx context.Context, query string) (float64, error) {
+	return c.QueryAt(ctx, query, time.Time{})
+}
+
+// QueryAt executes an instant query evaluated at ts (zero means "now") and returns the first value.
+func (c *Client) QueryAt(ctx context.Context, query string, ts time.Time) (float64, error) {
 	params := url.Values{
 		"query": []string{query},
+	}
+	if !ts.IsZero() {
+		params.Set("time", strconv.FormatInt(ts.Unix(), 10))
 	}
 
 	resp, err := c.doRequest(ctx, "/api/v1/query", params)
@@ -146,29 +155,32 @@ func (c *Client) doRequest(ctx context.Context, path string, params url.Values) 
 
 // QueryLatencyP99 executes a predefined PromQL query returning the p99 latency for a service over the last 5 minutes.
 func (c *Client) QueryLatencyP99(ctx context.Context, serviceName string, start, end time.Time) (float64, error) {
+	serviceName = escapeLabel(serviceName)
 	query := fmt.Sprintf(
 		"histogram_quantile(0.99, sum(rate(http_request_duration_seconds_bucket{service='%s'}[5m])) by (le))",
 		serviceName,
 	)
-	return c.Query(ctx, query)
+	return c.QueryAt(ctx, query, end)
 }
 
 // QueryErrorRate returns the error rate for a service
 func (c *Client) QueryErrorRate(ctx context.Context, serviceName string, start, end time.Time) (float64, error) {
+	serviceName = escapeLabel(serviceName)
 	query := fmt.Sprintf(
 		"sum(rate(http_requests_total{service='%s',status=~'5..'}[5m])) / sum(rate(http_requests_total{service='%s'}[5m]))",
 		serviceName, serviceName,
 	)
-	return c.Query(ctx, query)
+	return c.QueryAt(ctx, query, end)
 }
 
 // QueryRPS returns requests per second for a service
 func (c *Client) QueryRPS(ctx context.Context, serviceName string, start, end time.Time) (float64, error) {
+	serviceName = escapeLabel(serviceName)
 	query := fmt.Sprintf(
 		"sum(rate(http_requests_total{service='%s'}[5m]))",
 		serviceName,
 	)
-	return c.Query(ctx, query)
+	return c.QueryAt(ctx, query, end)
 }
 
 // Health checks the Prometheus instance by hitting well-known endpoints.
@@ -190,4 +202,13 @@ func (c *Client) Health(ctx context.Context) error {
 		}
 	}
 	return fmt.Errorf("prometheus unreachable at %s", c.baseURL)
+}
+
+// escapeLabel makes a service name safe inside a single-quoted PromQL label value, so a crafted
+// alert label cannot break out of the selector and run a different query.
+func escapeLabel(v string) string {
+	v = strings.ReplaceAll(v, `\`, `\\`)
+	v = strings.ReplaceAll(v, `'`, `\'`)
+	v = strings.ReplaceAll(v, "\n", `\n`)
+	return v
 }

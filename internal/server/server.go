@@ -107,6 +107,10 @@ func New(cfg *config.Config) (*Server, error) {
 		slackSender = output.NewSlackSender(cfg.Output.Slack.WebhookURL)
 	}
 
+	if cfg.App.WebhookToken == "" {
+		slog.Warn("auth.webhook_open", "hint", "set "+cfg.App.WebhookTokenEnv+" so /webhook and /postmortems require a bearer token")
+	}
+
 	// Create handler
 	handler := NewHandler(cfg, orch, anlz, generator, mdReporter, slackSender, database, promClient, lokiClient, llmProvider)
 

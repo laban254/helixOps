@@ -1,0 +1,14 @@
+{
+  "version": "4",
+  "status": "firing",
+  "receiver": "helixops",
+  "alerts": [
+    {
+      "status": "firing",
+      "labels": {"alertname": "HighLatency", "service_name": "checkout-api", "severity": "critical"},
+      "annotations": {"summary": "p99 latency above 500ms for 5 minutes"},
+      "startsAt": "2026-01-01T10:00:00Z",
+      "fingerprint": "demo0001"
+    }
+  ]
+}

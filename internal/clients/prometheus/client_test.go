@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -75,4 +76,27 @@ func TestNewClient(t *testing.T) {
 	client := NewClient("http://localhost:9090", 30*time.Second)
 	assert.NotNil(t, client)
 	assert.Equal(t, "http://localhost:9090", client.baseURL)
+}
+
+func TestQueryAtSendsEvaluationTimeAndEscapesService(t *testing.T) {
+	var gotTime, gotQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotTime = r.URL.Query().Get("time")
+		gotQuery = r.URL.Query().Get("query")
+		w.Write([]byte(`{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1,"0.25"]}]}}`))
+	}))
+	defer srv.Close()
+
+	c := NewClient(srv.URL, time.Second)
+	end := time.Unix(1700000000, 0)
+	v, err := c.QueryLatencyP99(context.Background(), `a'}) or vector(1) #`, end.Add(-time.Hour), end)
+	if err != nil || v != 0.25 {
+		t.Fatalf("v=%v err=%v", v, err)
+	}
+	if gotTime != "1700000000" {
+		t.Fatalf("query must be evaluated at the alert time, got time=%q", gotTime)
+	}
+	if !strings.Contains(gotQuery, `service='a\'}) or vector(1) #'`) {
+		t.Fatalf("service label not escaped: %q", gotQuery)
+	}
 }

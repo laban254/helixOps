@@ -55,12 +55,17 @@ func NewHandler(cfg *config.Config, orch *orchestrator.Orchestrator, anlz *analy
 
 // RegisterRoutes maps REST API paths to their corresponding HTTP handler methods on the provided router.
 func (h *Handler) RegisterRoutes(r chi.Router) {
-	r.Post("/webhook", h.HandleWebhook)
+	// Health probes stay open for orchestrators; everything that triggers work or exposes
+	// incident data requires the bearer token when one is configured.
 	r.Get("/health", h.HandleHealth)
 	r.Get("/ready", h.HandleReady)
 
-	r.Get("/postmortems", h.HandleListPostmortems)
-	r.Get("/postmortems/{id}", h.HandleGetPostmortem)
+	r.Group(func(r chi.Router) {
+		r.Use(BearerAuth(h.cfg.App.WebhookToken))
+		r.Post("/webhook", h.HandleWebhook)
+		r.Get("/postmortems", h.HandleListPostmortems)
+		r.Get("/postmortems/{id}", h.HandleGetPostmortem)
+	})
 }
 
 // HandleWebhook parses incoming HTTP POST payloads from Prometheus Alertmanager.
@@ -101,19 +106,17 @@ func (h *Handler) HandleWebhook(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validate each alert has required fields
+	// Keep only alerts that carry the labels we need. (Deleting from the slice while ranging
+	// over it skipped elements and could index out of range.)
+	valid := alertPayload.Alerts[:0:0]
 	for i, alert := range alertPayload.Alerts {
-		if alert.Labels == nil {
-			slog.Warn("alert.invalid", "index", i, "reason", "missing labels")
-			alertPayload.Alerts = append(alertPayload.Alerts[:i], alertPayload.Alerts[i+1:]...)
+		if alert.Labels == nil || alert.Labels["alertname"] == "" {
+			slog.Warn("alert.invalid", "index", i, "reason", "missing labels or alertname")
 			continue
 		}
-		if alert.Labels["alertname"] == "" {
-			slog.Warn("alert.invalid", "index", i, "reason", "missing alertname")
-			alertPayload.Alerts = append(alertPayload.Alerts[:i], alertPayload.Alerts[i+1:]...)
-			continue
-		}
+		valid = append(valid, alert)
 	}
+	alertPayload.Alerts = valid
 
 	// Re-check after filtering invalid alerts
 	if len(alertPayload.Alerts) == 0 {
@@ -182,10 +185,18 @@ func (h *Handler) processAlerts(reqCtx context.Context, payload models.AlertMana
 
 			// Resolve incident in database if available
 			if h.database != nil {
-				if err := h.database.ResolveIncident(pm.ID, pm.RootCause, pm.Markdown); err != nil {
-					slog.Error("db.resolve_incident_failed", "error", err, "request_id", reqID)
-				} else {
-					slog.Info("db.resolved_incident", "incident_id", pm.ID, "request_id", reqID)
+				incidentID, err := h.database.FindOpenIncident(serviceName, alert.Labels["alertname"])
+				switch {
+				case err != nil:
+					slog.Error("db.find_incident_failed", "error", err, "request_id", reqID)
+				case incidentID == "":
+					slog.Warn("db.no_open_incident", "service", serviceName, "alert", alert.Labels["alertname"], "request_id", reqID)
+				default:
+					if err := h.database.ResolveIncident(incidentID, pm.RootCause, pm.Markdown); err != nil {
+						slog.Error("db.resolve_incident_failed", "error", err, "request_id", reqID)
+					} else {
+						slog.Info("db.resolved_incident", "incident_id", incidentID, "postmortem_id", pm.ID, "request_id", reqID)
+					}
 				}
 			}
 
@@ -268,20 +279,6 @@ func (h *Handler) processAlerts(reqCtx context.Context, payload models.AlertMana
 
 		// Persist analysis result (including any data gaps) into DB.analysis_results
 		if h.database != nil {
-			// Ensure incident exists
-			incident := &db.Incident{
-				ID:          result.ID,
-				ServiceName: serviceName,
-				AlertName:   alert.Labels["alertname"],
-				Severity:    alert.Labels["severity"],
-				StartedAt:   alert.StartsAt,
-			}
-			if err := h.database.CreateIncident(incident); err != nil {
-				slog.Error("db.create_incident_failed", "error", err, "request_id", reqID)
-			} else {
-				slog.Info("db.created_incident", "incident_id", result.ID, "request_id", reqID)
-			}
-
 			// Build payload including errors
 			payload := struct {
 				Result *models.AnalysisResult `json:"result"`

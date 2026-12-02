@@ -4,8 +4,8 @@
 *.dll
 *.so
 *.dylib
-helix-agent
-agent
+/helix-agent
+/agent
 
 # Test binary
 *.test
@@ -77,3 +77,6 @@ test-*.json
 *.dump
 *.heap
 *.core
+
+# Webhook bearer token (generate with: mkdir -p secrets && openssl rand -hex 32 > secrets/webhook_token)
+secrets/

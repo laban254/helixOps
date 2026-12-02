@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -56,8 +57,8 @@ type LogResponse struct {
 func (c *Client) Query(ctx context.Context, query string, start, end time.Time, limit int) ([]LogEntry, error) {
 	params := url.Values{}
 	params.Set("query", query)
-	params.Set("start", start.Format(time.RFC3339Nano))
-	params.Set("end", end.Format(time.RFC3339Nano))
+	params.Set("start", strconv.FormatInt(start.UnixNano(), 10))
+	params.Set("end", strconv.FormatInt(end.UnixNano(), 10))
 	params.Set("limit", fmt.Sprintf("%d", limit))
 
 	req, err := c.newRequest(ctx, http.MethodGet, "/loki/api/v1/query_range", params)
@@ -86,7 +87,7 @@ func (c *Client) Query(ctx context.Context, query string, start, end time.Time, 
 			if len(value) < 2 {
 				continue
 			}
-			timestamp, err := time.Parse(time.RFC3339Nano, value[0])
+			timestamp, err := parseLokiTimestamp(value[0])
 			if err != nil {
 				continue
 			}
@@ -104,7 +105,7 @@ func (c *Client) Query(ctx context.Context, query string, start, end time.Time, 
 
 // QueryErrorLogs fetches error logs for a service
 func (c *Client) QueryErrorLogs(ctx context.Context, serviceName string, start, end time.Time, limit int) ([]LogEntry, error) {
-	query := fmt.Sprintf(`{service="%s"} |= "error"`, serviceName)
+	query := fmt.Sprintf(`{service="%s"} |= "error"`, escapeLabelValue(serviceName))
 	return c.Query(ctx, query, start, end, limit)
 }
 
@@ -145,4 +146,23 @@ func (c *Client) Health(ctx context.Context) error {
 		}
 	}
 	return fmt.Errorf("loki unreachable at %s", c.baseURL)
+}
+
+// parseLokiTimestamp converts Loki's nanosecond-epoch string (e.g. "1700000000123456789")
+// into a time.Time. Loki never returns RFC3339 values in query_range results.
+func parseLokiTimestamp(raw string) (time.Time, error) {
+	ns, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("invalid loki timestamp %q: %w", raw, err)
+	}
+	return time.Unix(0, ns).UTC(), nil
+}
+
+// escapeLabelValue makes a value safe inside a double-quoted LogQL label matcher,
+// so a crafted service label cannot break out of the selector.
+func escapeLabelValue(v string) string {
+	v = strings.ReplaceAll(v, `\`, `\\`)
+	v = strings.ReplaceAll(v, `"`, `\"`)
+	v = strings.ReplaceAll(v, "\n", `\n`)
+	return v
 }

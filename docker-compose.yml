@@ -18,10 +18,19 @@ services:
         condition: service_started
     environment:
       GITHUB_TOKEN: ${GITHUB_TOKEN}
+      # LLM keys: only the provider selected in config.yaml (llm.provider) is used.
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-}
+      HELIX_DB_PASSWORD: ${POSTGRES_PASSWORD:-}
+      # Bearer token required on /webhook and /postmortems (see ./secrets/webhook_token)
+      HELIXOPS_WEBHOOK_TOKEN_FILE: /run/secrets/webhook_token
       PROMETHEUS_URL: http://prometheus:9090
       LOKI_URL: http://loki:3100
       TEMPO_URL: http://tempo:3200
     volumes:
+      - ./secrets/webhook_token:/run/secrets/webhook_token:ro
       - ./config.yaml:/etc/helixops/config.yaml:ro
       - helmixops_data:/app/data
       - ./reports:/app/reports
@@ -29,7 +38,7 @@ services:
       - backend
       - observability
     ports:
-      - "8080:8080"  
+      - "127.0.0.1:8080:8080"
 
   # PostgreSQL
   postgres:
@@ -73,6 +82,7 @@ services:
     restart: unless-stopped
     volumes:
       - ./alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
+      - ./secrets/webhook_token:/etc/alertmanager/webhook_token:ro
       - alertmanager_data:/alertmanager
     command:
       - "--config.file=/etc/alertmanager/alertmanager.yml"
